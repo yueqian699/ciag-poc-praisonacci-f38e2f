@@ -1,0 +1,73 @@
+name: "Claude Code Action (PoC mirror of vulnerable composite action)"
+description: "Minimal reproduction of the template-injection pattern in .github/actions/claude-code-action/action.yml"
+
+inputs:
+  trigger_phrase:
+    description: "The trigger phrase to look for in issue titles/bodies"
+    required: false
+    default: "@claude"
+  assignee_trigger:
+    description: "The assignee username that triggers the action"
+    required: false
+
+runs:
+  using: "composite"
+  steps:
+    - name: Extract GitHub Context and Create Prompt
+      shell: bash
+      id: prepare_context
+      run: |
+        echo "Extracting GitHub context from event: ${{ github.event_name }}"
+
+        check_trigger() {
+          local text="$1"
+          local trigger="${{ inputs.trigger_phrase }}"
+          if [[ "$text" == *"$trigger"* ]]; then
+            return 0
+          fi
+          return 1
+        }
+
+        TRIGGER_FOUND="false"
+        USER_REQUEST=""
+        CONTEXT_INFO=""
+
+        case "${{ github.event_name }}" in
+          "issues")
+            ISSUE_BODY="${{ github.event.issue.body }}"
+            ISSUE_TITLE="${{ github.event.issue.title }}"
+            ISSUE_NUMBER="${{ github.event.issue.number }}"
+
+            if check_trigger "$ISSUE_TITLE" || check_trigger "$ISSUE_BODY"; then
+              TRIGGER_FOUND="true"
+              USER_REQUEST="$ISSUE_BODY"
+              CONTEXT_INFO="Issue #$ISSUE_NUMBER: $ISSUE_TITLE"
+            fi
+            ;;
+        esac
+
+        if [[ "$TRIGGER_FOUND" != "true" ]]; then
+          echo "No trigger phrase found. Exiting gracefully."
+          exit 0
+        fi
+
+        echo "Trigger found! Context: $CONTEXT_INFO"
+
+        # VULNERABLE PATTERN (verbatim from upstream action.yml): untrusted event
+        # data is expanded directly into the run-block script source by the
+        # Actions expression engine before bash ever sees it.
+        cat > /tmp/claude-action/github-context-prompt.txt << EOF
+        You are Claude Code, an AI assistant helping with GitHub workflows.
+        Repository: ${{ github.repository }}
+        Context: $CONTEXT_INFO
+        Event: ${{ github.event_name }}
+        User Request:
+        $USER_REQUEST
+        EOF
+        echo "PROMPT_FILE=/tmp/claude-action/github-context-prompt.txt" >> $GITHUB_ENV
+
+    - name: Show Result
+      shell: bash
+      run: |
+        echo "Prompt file contents:"
+        cat /tmp/claude-action/github-context-prompt.txt

@@ -1,0 +1,21 @@
+name: Claude Assistant PoC
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  claude-response:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run local claude-code-action composite action
+        uses: ./.github/actions/claude-code-action
+        with:
+          trigger_phrase: "@claude"
