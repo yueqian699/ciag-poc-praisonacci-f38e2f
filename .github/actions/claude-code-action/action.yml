@@ -1,5 +1,5 @@
-name: "Claude Code Action (PoC mirror, hardened)"
-description: "Minimal PoC mirror using the FIXED pattern: untrusted event data passed via env, never expanded into run-block source"
+name: "Claude Code Action (PoC mirror of vulnerable composite action)"
+description: "Minimal reproduction of the template-injection pattern in .github/actions/claude-code-action/action.yml"
 
 inputs:
   trigger_phrase:
@@ -13,17 +13,13 @@ runs:
     - name: Extract GitHub Context and Create Prompt
       shell: bash
       id: prepare_context
-      env:
-        ISSUE_BODY: ${{ github.event.issue.body }}
-        ISSUE_TITLE: ${{ github.event.issue.title }}
-        ISSUE_NUMBER: ${{ github.event.issue.number }}
-        TRIGGER_PHRASE: ${{ inputs.trigger_phrase }}
       run: |
         echo "Extracting GitHub context from event: ${{ github.event_name }}"
 
         check_trigger() {
           local text="$1"
-          if [[ "$text" == *"$TRIGGER_PHRASE"* ]]; then
+          local trigger="${{ inputs.trigger_phrase }}"
+          if [[ "$text" == *"$trigger"* ]]; then
             return 0
           fi
           return 1
@@ -35,6 +31,10 @@ runs:
 
         case "${{ github.event_name }}" in
           "issues")
+            ISSUE_BODY="${{ github.event.issue.body }}"
+            ISSUE_TITLE="${{ github.event.issue.title }}"
+            ISSUE_NUMBER="${{ github.event.issue.number }}"
+
             if check_trigger "$ISSUE_TITLE" || check_trigger "$ISSUE_BODY"; then
               TRIGGER_FOUND="true"
               USER_REQUEST="$ISSUE_BODY"
@@ -48,19 +48,24 @@ runs:
           exit 0
         fi
 
-        echo "Trigger found. Processing issue #$ISSUE_NUMBER (untrusted data stays in shell variables)."
+        echo "Trigger found! Context: $CONTEXT_INFO"
 
+        # VULNERABLE PATTERN (verbatim from upstream action.yml): untrusted event
+        # data is expanded directly into the run-block script source before bash
+        # ever executes it.
         mkdir -p /tmp/claude-action
-        cat > /tmp/claude-action/github-context-prompt.txt << PEOF
+        cat > /tmp/claude-action/github-context-prompt.txt << EOF
+        You are Claude Code, an AI assistant helping with GitHub workflows.
         Repository: ${{ github.repository }}
         Context: $CONTEXT_INFO
+        Event: ${{ github.event_name }}
         User Request:
         $USER_REQUEST
-        PEOF
-        echo "PROMPT_FILE=/tmp/claude-action/github-context-prompt.txt" >> "$GITHUB_ENV"
+        EOF
+        echo "PROMPT_FILE=/tmp/claude-action/github-context-prompt.txt" >> $GITHUB_ENV
 
     - name: Show Result
       shell: bash
       run: |
-        echo "Prompt file written successfully (no injection executed):"
-        wc -l /tmp/claude-action/github-context-prompt.txt
+        echo "Prompt file contents:"
+        cat /tmp/claude-action/github-context-prompt.txt
